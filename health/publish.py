@@ -2,7 +2,7 @@
 
 The results come from a job that ran third-party code, so every row goes
 through `schema.validate_result`; anything that does not pass becomes
-"unknown" (or the previous verdict for the same version, if there is one).
+"unknown" (or the previous verdict for the same version and toolchain).
 
     python3 -m health.publish --plan plan.json --results DIR --out DIST
 """

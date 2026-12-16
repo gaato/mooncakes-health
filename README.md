@@ -4,7 +4,7 @@ Can you use the newest version of each [mooncakes.io](https://mooncakes.io) modu
 
 **Page: https://gaato.github.io/mooncakes-health**
 
-Every day, each module's newest non-yanked version is added to an empty module, every package a user can import from it is imported, and `moon check` runs on the module's preferred target (wasm-gc if it names none), with the `latest` MoonBit toolchain.
+Every day, each module's newest non-yanked version is added to an empty module, every package a user can import from it is imported, and `moon check` runs on the module's preferred target (wasm-gc if it names none), with MoonBit `1.0.0-rc2+ca74ebe6d`.
 
 | Mark | Meaning |
 |---|---|
@@ -14,6 +14,12 @@ Every day, each module's newest non-yanked version is added to an empty module, 
 | ? | Could not be checked this time, for example because a download failed. |
 
 A module is checked again when a new version is published or the toolchain changes. Status of every module: [`status.json`](https://gaato.github.io/mooncakes-health/status.json).
+
+The separate `legacy-0.10.22` workflow artifact reports the same consumer checks on
+[30 gaato releases](seed/legacy-0.10.22.jsonl) published before the RC migration.
+It uses `0.10.22+124d61d05` and a fresh job. Results and fallback verdicts never
+cross toolchains. Modules containing only a command have no importable packages,
+so this check covers their dependencies only.
 
 ## Limits
 

@@ -1,10 +1,13 @@
 import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from health import formats as fm
 from health.index import Index, compatible, parse_row, vkey
 from health.plan import job_key, run, toolchain_id
-from health.probe import summarize, verdict_check, verdict_resolve
+from health.probe import main as probe, summarize, verdict_check, verdict_resolve
 from health.publish import merge
 from health.resolve import predict, resolve
 from health.schema import validate_result
@@ -116,7 +119,7 @@ class Plan(unittest.TestCase):
     def test_settled_reused_and_checked(self):
         known = {k: v for k, v in FORMATS.items()}
         reused = job_key("g/fine@0.1.0", (), MOON)
-        previous = {"modules": {"g/fine": {"version": "0.1.0", "kind": "ok", "key": reused}}}
+        previous = {"modules": {"g/fine": {"version": "0.1.0", "kind": "ok", "key": reused, "moon": MOON}}}
         decided, jobs, fallback, shards, _ = run(INDEX, MOON, previous, known, NOW)
         self.assertEqual(decided["g/fine"]["kind"], "ok")  # same key: not checked again
         self.assertEqual(decided["c/old"]["kind"], "own_manifest")
@@ -127,18 +130,30 @@ class Plan(unittest.TestCase):
         self.assertEqual(shards, 1)
 
     def test_new_toolchain_checks_again(self):
-        previous = {"modules": {"g/fine": {"version": "0.1.0", "kind": "ok",
+        previous = {"modules": {"g/fine": {"version": "0.1.0", "kind": "ok", "moon": "moonc old",
                                            "key": job_key("g/fine@0.1.0", (), "moonc old")}}}
         decided, jobs, fallback, _, _ = run(INDEX, MOON, previous, dict(FORMATS), NOW)
         self.assertIn("g/fine", {j["name"] for j in jobs})
-        self.assertIn("g/fine", fallback)
+        self.assertNotIn("g/fine", fallback)
+        self.assertTrue(all(job["moon"] == MOON for job in jobs))
+
+    def test_unreadable_archive_keeps_only_same_toolchain(self):
+        from unittest.mock import patch
+        previous = {"moon": MOON, "modules": {
+            "g/fine": {"version": "0.1.0", "kind": "ok", "moon": "moonc old"},
+            "a/app": {"version": "1.0.0", "kind": "ok", "moon": MOON},
+        }}
+        with patch("health.plan.predict", return_value=None):
+            decided, _, _, _, _ = run(INDEX, MOON, previous, dict(FORMATS), NOW)
+        self.assertEqual(decided["g/fine"]["kind"], "unknown")
+        self.assertEqual(decided["a/app"]["kind"], "ok")
 
 
 ASSIGNED = {
     "a/app@1.0.0": {"name": "a/app", "version": "1.0.0", "created_at": "", "target": "wasm-gc",
-                    "add": ["b/lib@0.3.6"], "blockers": ["b/lib@0.3.5"], "key": "k1"},
+                    "add": ["b/lib@0.3.6"], "blockers": ["b/lib@0.3.5"], "key": "k1", "moon": MOON},
     "g/fine@0.1.0": {"name": "g/fine", "version": "0.1.0", "created_at": "", "target": "wasm-gc",
-                     "add": [], "blockers": [], "key": "k2"},
+                     "add": [], "blockers": [], "key": "k2", "moon": MOON},
 }
 
 
@@ -153,6 +168,7 @@ class Validate(unittest.TestCase):
     def test_rejects_what_the_plan_did_not_ask(self):
         for bad in (
             self.good(module="z/other@1.0.0"),
+            self.good(moon="moonc old"),
             self.good(kind="own_manifest"),  # only plan decides this
             self.good(kind="workaround"),  # nothing was added
             self.good(module="a/app@1.0.0", kind="ok"),  # versions were added
@@ -194,6 +210,29 @@ class Publish(unittest.TestCase):
 
 
 class Probe(unittest.TestCase):
+    @patch("health.probe.subprocess.run")
+    @patch("health.probe.check")
+    def test_baseline_reports_all_failures_and_rejects_empty_input(self, check, version):
+        version.return_value.stdout = "moon 0.1.20261016 (1af328f 2026-10-16)\nmoonc v0.10.16+b1a0e846e\n"
+        check.side_effect = lambda job, _: {**job, "seconds": 1}
+        with tempfile.TemporaryDirectory() as directory:
+            shard = Path(directory) / "shard.jsonl"
+            out = Path(directory) / "result.jsonl"
+            args = [str(shard), str(out)]
+            shard.write_text("")
+            with self.assertRaisesRegex(SystemExit, "0/0"):
+                probe([*args, "--require-ok"])
+            jobs = [{"module": f"a/{kind}@0.1.0", "kind": kind} for kind in ("build", "unknown", "ok")]
+            shard.write_text("".join(json.dumps(job) + "\n" for job in jobs))
+            with self.assertRaisesRegex(SystemExit, "1/3"):
+                probe([*args, "--require-ok"])
+            results = [json.loads(line) for line in out.read_text().splitlines()]
+            self.assertEqual([row["kind"] for row in results], ["build", "unknown", "ok"])
+            self.assertEqual({row["moon"] for row in results}, {MOON})
+            probe(args)  # Normal shards report unsuccessful builds without failing the workflow.
+            shard.write_text(json.dumps(jobs[-1]))
+            probe([*args, "--require-ok"])
+
     def s(self, log, code=1):
         from pathlib import Path
         return summarize(code, log, Path("/tmp/w/abc"))

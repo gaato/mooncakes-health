@@ -10,11 +10,11 @@ import and run `moon check`.
     python3 -m health.probe SHARD.jsonl OUT.jsonl
 """
 
+import argparse
 import json
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -145,18 +145,27 @@ def verdict_check(code: int | None, s: dict, add: list[str], imported: int, targ
     return {**base, "kind": "build", "message": "moon check fails."}
 
 
-def main():
-    shard, out = Path(sys.argv[1]), Path(sys.argv[2])
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("shard", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--require-ok", action="store_true", help="Fail if any baseline module regresses")
+    args = parser.parse_args(argv)
+    shard, out = args.shard, args.out
     jobs = [json.loads(line) for line in shard.read_text().splitlines() if line.strip()]
     toolchain = toolchain_id(subprocess.run(["moon", "version", "--all"], capture_output=True, text=True).stdout)
-    root = Path(tempfile.mkdtemp(prefix="probe-"))
-    with out.open("w") as f:
+    passing = 0
+    with tempfile.TemporaryDirectory(prefix="probe-") as directory, out.open("w") as f:
+        root = Path(directory)
         for i, job in enumerate(jobs, 1):
             r = check(job, root)
             r["moon"] = toolchain
+            passing += r["kind"] == "ok"
             f.write(json.dumps(r) + "\n")
             f.flush()
             print(f"[{i}/{len(jobs)}] {job['module']}: {r['kind']} ({r['seconds']}s)", flush=True)
+    if args.require_ok and (not jobs or passing != len(jobs)):
+        raise SystemExit(f"Baseline checks passed: {passing}/{len(jobs)}")
 
 
 if __name__ == "__main__":

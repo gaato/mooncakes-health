@@ -23,7 +23,7 @@ jobs:
     permissions:
       contents: read
     container:
-      image: ghcr.io/gaato/moonbit:latest
+      image: ghcr.io/gaato/moonbit:1.0.0-rc2-ca74ebe6d
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
     steps:
@@ -45,7 +45,7 @@ jobs:
       # The check job gets the probe from here, so it needs no checkout and
       # no token at all.
       - name: Bundle the probe
-        run: cp -r health plan/
+        run: cp -r health seed/legacy-0.10.22.jsonl plan/
 
       - name: Upload the plan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -68,7 +68,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     container:
-      image: ghcr.io/gaato/moonbit:latest
+      image: ghcr.io/gaato/moonbit:1.0.0-rc2-ca74ebe6d
     steps:
       - name: Download the plan
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -98,6 +98,34 @@ jobs:
         with:
           name: result-${{ matrix.shard }}
           path: result-*.jsonl
+          retention-days: 7
+
+  # The 0.10.22 consumer check has its own input and artifact. It runs
+  # without credentials just like the shards and never feeds the RC site.
+  legacy:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {}
+    container:
+      image: ghcr.io/gaato/moonbit:0.10.22-124d61d05
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan
+          path: plan
+      - run: apt-get update -qq && apt-get install -y -qq --no-install-recommends python3
+      - name: Check the last pre-1.0 gaato releases
+        working-directory: plan
+        run: |
+          moon version --all
+          moon update
+          python3 -m health.probe legacy-0.10.22.jsonl ../legacy.jsonl --require-ok
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: legacy-0.10.22
+          path: legacy.jsonl
           retention-days: 7
 
   publish:

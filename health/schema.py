@@ -41,6 +41,8 @@ def validate_result(row: object, assigned: dict[str, dict]) -> dict | None:
     if not isinstance(module, str) or module not in assigned:
         return None
     job = assigned[module]
+    if row.get("moon") != job["moon"]:
+        return None
     kind = row.get("kind")
     if kind not in CHECK_KINDS:
         return None

@@ -114,8 +114,12 @@ def run(index: Index, moon: str, previous: dict, known_formats: dict, now: str):
         p = predictions[name]
         module = f"{name}@{v.version}"
         base = {"name": name, "version": v.version, "created_at": v.created_at, "target": v.target or "wasm-gc"}
+        # Previous sites can contain mixed-toolchain rows from fallbacks.
+        # Check each row, including when archive discovery itself failed.
+        prev = prev_modules.get(name)
+        if prev and prev.get("moon") != moon:
+            prev = None
         if p is None:
-            prev = prev_modules.get(name)
             if prev and prev.get("version") == v.version:
                 decided[name] = prev
             else:
@@ -131,11 +135,11 @@ def run(index: Index, moon: str, previous: dict, known_formats: dict, now: str):
                              "key": job_key(module, p.add, moon)}
             continue
         key = job_key(module, p.add, moon)
-        prev = prev_modules.get(name)
         if prev and prev.get("key") == key and prev.get("kind") != UNKNOWN:
             decided[name] = prev
             continue
-        jobs.append({**base, "module": module, "add": list(p.add), "blockers": list(p.blockers), "key": key})
+        jobs.append({**base, "module": module, "add": list(p.add), "blockers": list(p.blockers),
+                     "key": key, "moon": moon})
         if prev and prev.get("version") == v.version and prev.get("kind") != UNKNOWN:
             fallback[name] = prev  # shown again if this check cannot tell
 
